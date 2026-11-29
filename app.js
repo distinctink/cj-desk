@@ -1,0 +1,203 @@
+/* C.J. desk. Daren's phone app for buyer-message drafts: approve, edit and send, or reject.
+   Talks to the ai-brain only through public.cj_* RPCs, which require an ops ADMIN login.
+   Nothing is sent from here: approving marks the reply approved, and the Studio sender
+   (cj.py send, every 2 minutes) sends only replies approved this way. */
+(function () {
+  'use strict';
+  var SB = 'https://gmzfqxxgarwtlwxltlzc.supabase.co';
+  var KEY = 'sb_publishable_JuEByx7GnUlNr5sQA9UN2w_Rvf4CUI9';
+  var DOMAIN = 'ops.distinct.ink';
+  var SKEY = 'cj_session';
+  var VAPID = 'BGl2nYKhu7qpGstKHrGGHv5NZ5TI7wVPlbrYVAs5hWrT9bJsKqEG5b4AgHMZCJQjx844Mzt12vScr07_fyNcFsk';
+  var app = document.getElementById('app');
+  var timer = null, data = null, editing = {}, busy = {};
+
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function ago(t) {
+    if (!t) return ''; var m = Math.round((Date.now() - new Date(t).getTime()) / 60000);
+    if (m < 1) return 'just now'; if (m < 60) return m + ' min ago'; var h = Math.round(m / 60);
+    if (h < 24) return h + ' h ago'; return Math.round(h / 24) + ' d ago';
+  }
+  async function http(path, body, auth) {
+    var h = { apikey: KEY, 'Content-Type': 'application/json' };
+    if (auth) h.Authorization = 'Bearer ' + auth;
+    var r = await fetch(SB + path, { method: 'POST', headers: h, body: JSON.stringify(body || {}) });
+    var txt = await r.text(), d = null; try { d = txt ? JSON.parse(txt) : null; } catch (e) { d = txt; }
+    if (!r.ok) { var e2 = new Error((d && (d.message || d.error_description || d.msg || d.error)) || ('Error ' + r.status)); e2.status = r.status; throw e2; }
+    return d;
+  }
+  function session() { try { return JSON.parse(localStorage.getItem(SKEY)); } catch (e) { return null; } }
+  function saveSession(s) { s.expires_at_ms = Date.now() + (s.expires_in - 60) * 1000; localStorage.setItem(SKEY, JSON.stringify(s)); }
+  async function token() {
+    var s = session(); if (!s) return null;
+    if (Date.now() < s.expires_at_ms) return s.access_token;
+    try { var n = await http('/auth/v1/token?grant_type=refresh_token', { refresh_token: s.refresh_token }); saveSession(n); return n.access_token; }
+    catch (e) { localStorage.removeItem(SKEY); return null; }
+  }
+  async function rpc(name, args) {
+    var t = await token(); if (!t) { showLogin(); throw new Error('Signed out'); }
+    try { return await http('/rest/v1/rpc/' + name, args || {}, t); }
+    catch (e) { if (e.status === 401) { localStorage.removeItem(SKEY); showLogin(); } throw e; }
+  }
+
+  function showLogin(msg) {
+    clearInterval(timer);
+    app.innerHTML = '<div class="login"><div class="who" style="margin-bottom:22px"><div class="av">CJ</div><div><div class="title">C.J.</div>' +
+      '<div class="small muted"><span class="wm">distinct<span class="d">.</span><span class="i">ink</span></span> buyer messages</div></div></div>' +
+      '<form id="lf"><label for="u">Username</label><input id="u" autocomplete="username" autocapitalize="none" spellcheck="false" required>' +
+      '<label for="p">Password</label><input id="p" type="password" autocomplete="current-password" required>' +
+      '<div class="err" id="le">' + esc(msg || '') + '</div><button class="go" style="width:100%" type="submit">Sign in</button></form>' +
+      '<p class="small muted" style="margin-top:16px">Same login as the operations dashboard. Admins only.</p></div>';
+    document.getElementById('lf').onsubmit = async function (ev) {
+      ev.preventDefault();
+      var u = document.getElementById('u').value.trim().toLowerCase(), p = document.getElementById('p').value;
+      try {
+        var s = await http('/auth/v1/token?grant_type=password', { email: u + '@' + DOMAIN, password: p });
+        saveSession(s); start();
+      } catch (e) { document.getElementById('le').textContent = e.status === 400 ? 'Wrong username or password' : e.message; }
+    };
+  }
+
+  function factLines(f, m) {
+    f = f || {}; var L = [];
+    if (m.order_id) L.push('Order ' + m.order_id + (f.order_status ? ' · ' + f.order_status : '') + (f.purchase_date_human ? ' · bought ' + f.purchase_date_human : ''));
+    else if (f.order) L.push(f.order);
+    (f.items || []).slice(0, 3).forEach(function (i) { L.push((i.qty > 1 ? i.qty + ' × ' : '') + (i.title || i.sku)); });
+    if (f.ship_at_human) L.push('Shipped ' + f.ship_at_human + (f.carrier ? ' · ' + f.carrier : ''));
+    if (f.live_last_scan) L.push('Latest scan: ' + f.live_last_scan);
+    else if (f.tracking_status) L.push('Tracking: ' + f.tracking_status);
+    if (f.delivered_at_human) L.push('Delivered ' + f.delivered_at_human);
+    if (f.refunds_recorded) L.push('A refund is already recorded on this order');
+    if (f.prior_buyer_messages > 1) L.push(f.prior_buyer_messages + ' messages from this buyer about this order');
+    if (f.live_tracking_error) L.push('Live tracking lookup failed');
+    return L;
+  }
+  var CH = { amazon: 'Amazon', 'ebay-distinctink': 'eBay', 'ebay-tuftek': 'eBay Tuf-Tek', walmart: 'Walmart', 'shopify-form': 'Website form', email: 'Email' };
+  function chName(c) { return CH[c] || c; }
+  function skippedRow(r) {
+    return '<div class="card" data-k="' + esc(r.msg_key) + '"><div class="row" style="justify-content:space-between"><span class="small">' + esc(chName(r.channel)) + ' · ' + esc(r.buyer || '') + '</span>' +
+      '<button data-a="unskip" style="font-size:13px;padding:6px 10px">Draft it</button></div>' +
+      '<p class="small" style="margin:6px 0 0">' + esc(r.subject || '') + '</p>' +
+      '<p class="small muted" style="margin:4px 0 0">' + esc(r.buyer_text || '') + '</p>' +
+      '<p class="note small" style="margin:6px 0 0">C.J.: ' + esc(r.cj_note || '') + '</p><p class="status" data-s></p></div>';
+  }
+
+  function card(m) {
+    var k = m.msg_key, ed = !!editing[k], b = busy[k];
+    var facts = factLines(m.facts, m).map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('');
+    var warn = (m.warnings || []).length ? '<p class="small" style="color:var(--amber);margin:8px 0 0">' + esc(m.warnings.join(' · ')) + '</p>' : '';
+    return '<div class="card' + (m.needs_you ? ' needs' : '') + '" data-k="' + esc(k) + '">' +
+      '<div class="row" style="justify-content:space-between"><div class="row"><span class="pill">' + esc(chName(m.channel)) + '</span>' +
+      '<span class="subj">' + esc(m.buyer || 'Buyer') + '</span></div>' +
+      (m.needs_you ? '<span class="pill need">Needs your call</span>' : '<span class="pill ok">Routine</span>') + '</div>' +
+      '<p class="buyer">' + esc(m.buyer_text) + ' <span class="small muted">· ' + esc(ago(m.received_at)) + '</span></p>' +
+      (facts ? '<div class="lbl">What C.J. checked</div><ul class="facts">' + facts + '</ul>' : '') +
+      (m.cj_note ? '<div class="lbl">C.J.’s note</div><p class="note">' + esc(m.cj_note) + '</p>' : '') +
+      '<div class="lbl">' + (ed ? 'Your reply' : 'Draft reply') + '</div>' +
+      '<textarea ' + (ed ? '' : 'readonly ') + 'data-t>' + esc(ed ? editing[k] : m.draft_reply) + '</textarea>' + warn +
+      '<div class="acts">' + (ed
+        ? '<button class="go" data-a="send-edit"' + (b ? ' disabled' : '') + '>Send my version</button><button data-a="cancel">Cancel</button>'
+        : '<button class="go" data-a="approve"' + (b ? ' disabled' : '') + '>Approve and send</button><button data-a="edit">Edit</button><button class="no" data-a="reject"' + (b ? ' disabled' : '') + '>Reject</button>') +
+      '</div>' + (ed ? '' : '<div class="acts" style="margin-top:8px"><button data-a="no_reply"' + (b ? ' disabled' : '') + '>No reply needed</button></div>') +
+      '<p class="status" data-s></p></div>';
+  }
+  function noReplyLabel(r) {
+    var c = r.closeout || {};
+    if (c.status === 'pending') return 'No reply · closing out…';
+    if (c.status === 'waiting_seller_central') return 'No reply · marking in Amazon…';
+    if (c.status === 'needs_daren') return 'No reply · mark it in Seller Central';
+    if (c.status === 'error') return 'No reply · couldn\u2019t mark read';
+    return r.channel === 'amazon' ? 'No reply · marked in Amazon' : 'No reply · marked read';
+  }
+  function recentRow(r) {
+    var st = r.state === 'sent' ? '<span class="pill ok">Sent ' + esc(ago(r.sent_at)) + '</span>'
+      : r.state === 'approved' || r.state === 'sending' ? '<span class="pill warn">Sending…</span>'
+      : r.state === 'send_failed' ? '<span class="pill need">Send failed</span>'
+      : r.state === 'no_reply' ? '<span class="pill' + (r.closeout && r.closeout.status === 'needs_daren' ? ' need' : '') + '">' + esc(noReplyLabel(r)) + '</span>'
+      : '<span class="pill">Rejected</span>';
+    return '<div class="card"><div class="row" style="justify-content:space-between"><span class="small">' + esc(chName(r.channel)) + ' · ' + esc(r.buyer || '') + '</span>' + st + '</div>' +
+      (r.state === 'send_failed' ? '<p class="small" style="color:var(--red);margin:6px 0 0">' + esc(r.send_error) + '</p>' : '') + '</div>';
+  }
+
+  function render() {
+    var w = (data && data.waiting) || [], rec = (data && data.recent) || [];
+    setBadge(w.length);
+    var pushBanner = ('PushManager' in window && 'serviceWorker' in navigator && Notification.permission === 'default')
+      ? '<div class="banner"><span>Turn on the badge so you see when replies are waiting.</span><button class="go" id="np">Turn on</button></div>' : '';
+    var installHint = (!navigator.standalone && /iPhone|iPad/.test(navigator.userAgent) && !('PushManager' in window))
+      ? '<div class="banner"><span>Add this to your Home Screen (Share, then Add to Home Screen) to get the badge.</span></div>' : '';
+    app.innerHTML =
+      '<div class="top"><div class="who"><div class="av">CJ</div><div><div class="title">C.J.</div><div class="small muted">' +
+      (data ? 'Updated ' + esc(ago(data.as_of)) : '') + (data && data.pending_draft ? ' · drafting ' + data.pending_draft : '') + '</div></div></div>' +
+      '<span class="pill' + (w.length ? ' warn' : '') + '">' + w.length + ' waiting</span></div>' + installHint + pushBanner +
+      (w.length ? w.map(card).join('') : '<div class="empty"><div class="big">All caught up</div>Nothing waiting for you.</div>') +
+      (rec.length ? '<div class="lbl" style="margin-top:22px">Last 3 days</div><div class="recent">' + rec.map(recentRow).join('') + '</div>' : '') +
+      ((data && data.skipped && data.skipped.length) ? '<div class="lbl" style="margin-top:22px">Skipped by C.J. (not customers)</div><div class="recent">' + data.skipped.map(skippedRow).join('') + '</div>' : '') +
+      '<p class="center small muted" style="margin-top:26px"><button id="so" style="font-size:13px;padding:6px 12px">Sign out</button></p>';
+    var np = document.getElementById('np'); if (np) np.onclick = enablePush;
+    document.getElementById('so').onclick = function () { localStorage.removeItem(SKEY); showLogin(); };
+  }
+
+  app.addEventListener('click', async function (ev) {
+    var btn = ev.target.closest('button[data-a]'); if (!btn) return;
+    var c = btn.closest('[data-k]'), k = c.getAttribute('data-k'), a = btn.getAttribute('data-a');
+    var ta = c.querySelector('[data-t]'), st = c.querySelector('[data-s]');
+    if (a === 'unskip') { btn.disabled = true; try { await rpc('cj_unskip', { p_key: k }); st.style.color = 'var(--green)'; st.textContent = 'Sent back to C.J. She drafts it on her next pass.'; setTimeout(load, 900); } catch (e) { st.style.color = 'var(--red)'; st.textContent = e.message; btn.disabled = false; } return; }
+    if (a === 'edit') { var m = data.waiting.filter(function (x) { return x.msg_key === k; })[0]; editing[k] = m.draft_reply; render(); var t = app.querySelector('[data-k="' + CSS.escape(k) + '"] [data-t]'); t.focus(); return; }
+    if (a === 'cancel') { delete editing[k]; render(); return; }
+    var args = { p_key: k, p_action: a === 'send-edit' ? 'edit' : a };
+    if (a === 'no_reply' && !confirm('No reply needed? Nothing is sent. It gets marked read' + (c.innerHTML.indexOf('>Amazon<') > -1 ? ' and \u201cNo response needed\u201d in Amazon.' : '.'))) return;
+    if (a === 'send-edit') { var txt = ta.value.trim(); if (!txt) { st.textContent = 'Write a reply first'; st.style.color = 'var(--red)'; return; } args.p_text = txt; }
+    if (a === 'reject') { var why = prompt('Reject this draft. What was wrong? (optional, helps C.J. learn)'); if (why === null) return; args.p_reason = why; }
+    busy[k] = true; btn.disabled = true;
+    try {
+      await rpc('cj_decide', args); delete editing[k];
+      st.style.color = a === 'reject' ? 'var(--muted)' : 'var(--green)';
+      st.textContent = a === 'reject' ? 'Rejected. Nothing will be sent.' : a === 'no_reply' ? 'Marked no reply needed. Nothing will be sent.' : 'Approved. Sends within 2 minutes.';
+      if (a === 'reject' || a === 'no_reply') st.style.color = 'var(--muted)';
+      setTimeout(load, 900);
+    } catch (e) { st.style.color = 'var(--red)'; st.textContent = e.message; btn.disabled = false; }
+    delete busy[k];
+  });
+  app.addEventListener('input', function (ev) {
+    var ta = ev.target.closest('[data-t]'); if (!ta) return; var k = ta.closest('[data-k]').getAttribute('data-k');
+    if (k in editing) editing[k] = ta.value;
+  });
+
+  function setBadge(n) {
+    try { if (navigator.setAppBadge) { n ? navigator.setAppBadge(n) : navigator.clearAppBadge(); } } catch (e) {}
+    try { navigator.serviceWorker && navigator.serviceWorker.ready.then(function (r) { return r.getNotifications({ tag: 'cj-waiting' }); }).then(function (ns) { if (!n) ns.forEach(function (x) { x.close(); }); }); } catch (e) {}
+  }
+  function u8(b64) { var p = '='.repeat((4 - b64.length % 4) % 4), s = atob((b64 + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(s, function (c) { return c.charCodeAt(0); }); }
+  async function enablePush() {
+    try {
+      var perm = await Notification.requestPermission(); if (perm !== 'granted') { render(); return; }
+      var reg = await navigator.serviceWorker.ready;
+      var sub = await reg.pushManager.getSubscription() || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: u8(VAPID) });
+      await rpc('cj_push_subscribe', { p_sub: sub.toJSON() });
+      render();
+    } catch (e) { alert('Could not turn on the badge: ' + e.message); }
+  }
+  async function resubscribe() {
+    try {
+      if (!('PushManager' in window) || Notification.permission !== 'granted') return;
+      var reg = await navigator.serviceWorker.ready; var sub = await reg.pushManager.getSubscription();
+      if (sub) await rpc('cj_push_subscribe', { p_sub: sub.toJSON() });
+    } catch (e) {}
+  }
+
+  async function load() {
+    try {
+      var anyEditing = Object.keys(editing).length > 0;
+      data = await rpc('cj_queue');
+      if (!anyEditing) render();
+    } catch (e) { if (e.message !== 'Signed out') { if (e.status === 403 || /not allowed/.test(e.message)) showLogin('This login can’t use C.J.'); else app.insertAdjacentHTML('afterbegin', '<p class="err">' + esc(e.message) + '</p>'); } }
+  }
+  function start() {
+    load(); resubscribe(); clearInterval(timer);
+    timer = setInterval(function () { if (document.visibilityState === 'visible') load(); }, 60000);
+  }
+  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible' && session()) load(); });
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+  if (session()) start(); else showLogin();
+})();
