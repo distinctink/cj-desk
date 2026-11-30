@@ -82,6 +82,19 @@
       '<p class="note small" style="margin:6px 0 0">C.J.: ' + esc(r.cj_note || '') + '</p><p class="status" data-s></p></div>';
   }
 
+  function feedback(m) {
+    var f = m.feedback;
+    if (!f) return '<div class="fb muted">Feedback: checking…</div>';
+    if (f.status === 'left') {
+      var r = String(f.rating || ''), bad = /Negative|^[12]\//.test(r), mid = /Neutral|^3\//.test(r);
+      return '<div class="fb ' + (bad ? 'bad' : mid ? 'mid' : 'good') + '"><b>Already left feedback: ' + esc(r) + '</b>' +
+        (f.at ? ' <span class="muted">· ' + esc(String(f.at).slice(0, 10)) + '</span>' : '') +
+        (f.text ? '<div class="fbt">“' + esc(f.text) + '”</div>' : '') + '</div>';
+    }
+    if (f.status === 'none') return '<div class="fb none">No feedback yet <span class="muted">· ' + esc(f.source || '') + '</span></div>';
+    if (f.status === 'error') return '<div class="fb muted">Feedback check failed: ' + esc(f.note || '') + '</div>';
+    return '<div class="fb muted">Feedback: ' + esc(f.note || 'not applicable') + '</div>';
+  }
   var photoCache = {};
   function photos(m) {
     var md = m.media || []; if (!md.length) return '';
@@ -112,7 +125,7 @@
       '<div class="row" style="justify-content:space-between"><div class="row"><span class="pill">' + esc(chName(m.channel)) + '</span>' +
       '<span class="subj">' + esc(m.buyer || 'Buyer') + '</span></div>' +
       (m.needs_you ? '<span class="pill need">Needs your call</span>' : '<span class="pill ok">Routine</span>') + '</div>' +
-      '<p class="buyer">' + esc(m.buyer_text) + ' <span class="small muted">· ' + esc(ago(m.received_at)) + '</span></p>' + photos(m) +
+      '<p class="buyer">' + esc(m.buyer_text) + ' <span class="small muted">· ' + esc(ago(m.received_at)) + '</span></p>' + feedback(m) + photos(m) +
       (facts ? '<div class="lbl">What C.J. checked</div><ul class="facts">' + facts + '</ul>' : '') +
       (m.cj_note ? '<div class="lbl">C.J.’s note</div><p class="note">' + esc(m.cj_note) + '</p>' : '') +
       '<div class="lbl">' + (ed ? 'Your reply' : 'Draft reply') + '</div>' +
@@ -144,7 +157,7 @@
   function render() {
     var w = (data && data.waiting) || [], rec = (data && data.recent) || [];
     setBadge(w.length);
-    var pushBanner = ('PushManager' in window && 'serviceWorker' in navigator && Notification.permission === 'default')
+    var pushBanner = ('PushManager' in window && 'serviceWorker' in navigator && Notification.permission === 'default' && pushState !== 'subscribed' && pushState !== 'granted')
       ? '<div class="banner"><span>Turn on the badge so you see when replies are waiting.</span><button class="go" id="np">Turn on</button></div>' : '';
     var installHint = (!navigator.standalone && /iPhone|iPad/.test(navigator.userAgent) && !('PushManager' in window))
       ? '<div class="banner"><span>Add this to your Home Screen (Share, then Add to Home Screen) to get the badge.</span></div>' : '';
@@ -202,17 +215,29 @@
       var perm = await Notification.requestPermission(); if (perm !== 'granted') { render(); return; }
       var reg = await navigator.serviceWorker.ready;
       var sub = await reg.pushManager.getSubscription() || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: u8(VAPID) });
-      await rpc('cj_push_subscribe', { p_sub: sub.toJSON() });
-      render();
-    } catch (e) { alert('Could not turn on the badge: ' + e.message); }
+      await rpc('cj_push_subscribe', { p_sub: sub.toJSON() }); pushState = 'subscribed';
+      diag('enable'); render();
+    } catch (e) { diag('enable-failed', e); alert('Could not turn on the badge: ' + e.message); }
+  }
+  var pushState = 'unknown';
+  async function diag(stage, err) {
+    var info = { stage: stage, err: err ? String(err && (err.name + ': ' + err.message)) : null, ua: navigator.userAgent,
+      standalone: !!(navigator.standalone || (window.matchMedia && matchMedia('(display-mode: standalone)').matches)),
+      notif: ('Notification' in window) ? Notification.permission : 'none', push: 'PushManager' in window,
+      badgeApi: !!navigator.setAppBadge, sw: !!(navigator.serviceWorker && navigator.serviceWorker.controller), pushState: pushState };
+    try { await rpc('cj_client_log', { p_info: info }); } catch (e) {}
   }
   async function resubscribe() {
     try {
-      if (!('PushManager' in window) || Notification.permission !== 'granted') return;
+      if (!('PushManager' in window)) { pushState = 'no-push'; return diag('resubscribe'); }
       var reg = await navigator.serviceWorker.ready;
-      var sub = await reg.pushManager.getSubscription() || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: u8(VAPID) });
-      await rpc('cj_push_subscribe', { p_sub: sub.toJSON() });
-    } catch (e) {}
+      try { pushState = await reg.pushManager.permissionState({ userVisibleOnly: true }); } catch (e) {}
+      var sub = await reg.pushManager.getSubscription();
+      if (!sub && (pushState === 'granted' || Notification.permission === 'granted'))
+        sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: u8(VAPID) });
+      if (sub) { await rpc('cj_push_subscribe', { p_sub: sub.toJSON() }); pushState = 'subscribed'; }
+      diag('resubscribe'); render();
+    } catch (e) { diag('resubscribe-failed', e); }
   }
 
   async function load() {
