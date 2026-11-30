@@ -78,10 +78,32 @@
     return '<div class="card" data-k="' + esc(r.msg_key) + '"><div class="row" style="justify-content:space-between"><span class="small">' + esc(chName(r.channel)) + ' · ' + esc(r.buyer || '') + '</span>' +
       '<button data-a="unskip" style="font-size:13px;padding:6px 10px">Draft it</button></div>' +
       '<p class="small" style="margin:6px 0 0">' + esc(r.subject || '') + '</p>' +
-      '<p class="small muted" style="margin:4px 0 0">' + esc(r.buyer_text || '') + '</p>' +
+      '<p class="small muted" style="margin:4px 0 0">' + esc(r.buyer_text || '') + '</p>' + photos(r) +
       '<p class="note small" style="margin:6px 0 0">C.J.: ' + esc(r.cj_note || '') + '</p><p class="status" data-s></p></div>';
   }
 
+  var photoCache = {};
+  function photos(m) {
+    var md = m.media || []; if (!md.length) return '';
+    return '<div class="lbl">Photos from the buyer (' + md.length + ')</div><div class="photos">' + md.map(function (x) {
+      return '<img data-p="' + esc(x.path) + '" alt="' + esc(x.name || 'photo') + '"' + (photoCache[x.path] ? ' src="' + photoCache[x.path] + '"' : '') + '>';
+    }).join('') + '</div>';
+  }
+  async function loadPhotos() {
+    var imgs = app.querySelectorAll('img[data-p]:not([src])'); if (!imgs.length) return;
+    var t = await token(); if (!t) return;
+    imgs.forEach(async function (im) {
+      var p = im.getAttribute('data-p');
+      try {
+        if (!photoCache[p]) {
+          var r = await fetch(SB + '/storage/v1/object/authenticated/cj-media/' + p, { headers: { apikey: KEY, Authorization: 'Bearer ' + t } });
+          if (!r.ok) throw new Error(r.status);
+          photoCache[p] = URL.createObjectURL(await r.blob());
+        }
+        im.src = photoCache[p];
+      } catch (e) { im.classList.add('bad'); }
+    });
+  }
   function card(m) {
     var k = m.msg_key, ed = !!editing[k], b = busy[k];
     var facts = factLines(m.facts, m).map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('');
@@ -90,7 +112,7 @@
       '<div class="row" style="justify-content:space-between"><div class="row"><span class="pill">' + esc(chName(m.channel)) + '</span>' +
       '<span class="subj">' + esc(m.buyer || 'Buyer') + '</span></div>' +
       (m.needs_you ? '<span class="pill need">Needs your call</span>' : '<span class="pill ok">Routine</span>') + '</div>' +
-      '<p class="buyer">' + esc(m.buyer_text) + ' <span class="small muted">· ' + esc(ago(m.received_at)) + '</span></p>' +
+      '<p class="buyer">' + esc(m.buyer_text) + ' <span class="small muted">· ' + esc(ago(m.received_at)) + '</span></p>' + photos(m) +
       (facts ? '<div class="lbl">What C.J. checked</div><ul class="facts">' + facts + '</ul>' : '') +
       (m.cj_note ? '<div class="lbl">C.J.’s note</div><p class="note">' + esc(m.cj_note) + '</p>' : '') +
       '<div class="lbl">' + (ed ? 'Your reply' : 'Draft reply') + '</div>' +
@@ -135,9 +157,15 @@
       ((data && data.skipped && data.skipped.length) ? '<div class="lbl" style="margin-top:22px">Skipped by C.J. (not customers)</div><div class="recent">' + data.skipped.map(skippedRow).join('') + '</div>' : '') +
       '<p class="center small muted" style="margin-top:26px"><button id="so" style="font-size:13px;padding:6px 12px">Sign out</button></p>';
     var np = document.getElementById('np'); if (np) np.onclick = enablePush;
+    loadPhotos();
     document.getElementById('so').onclick = function () { localStorage.removeItem(SKEY); showLogin(); };
   }
 
+  app.addEventListener('click', function (ev) {
+    var im = ev.target.closest('img[data-p]'); if (!im || !im.src) return;
+    var lb = document.createElement('div'); lb.className = 'lightbox'; lb.innerHTML = '<img src="' + im.src + '" alt="">';
+    lb.onclick = function () { lb.remove(); }; document.body.appendChild(lb);
+  });
   app.addEventListener('click', async function (ev) {
     var btn = ev.target.closest('button[data-a]'); if (!btn) return;
     var c = btn.closest('[data-k]'), k = c.getAttribute('data-k'), a = btn.getAttribute('data-a');
@@ -181,8 +209,9 @@
   async function resubscribe() {
     try {
       if (!('PushManager' in window) || Notification.permission !== 'granted') return;
-      var reg = await navigator.serviceWorker.ready; var sub = await reg.pushManager.getSubscription();
-      if (sub) await rpc('cj_push_subscribe', { p_sub: sub.toJSON() });
+      var reg = await navigator.serviceWorker.ready;
+      var sub = await reg.pushManager.getSubscription() || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: u8(VAPID) });
+      await rpc('cj_push_subscribe', { p_sub: sub.toJSON() });
     } catch (e) {}
   }
 
