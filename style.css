@@ -53,3 +53,18 @@ button:disabled { opacity: .5; }
 .fb.bad { border-color: rgba(255,90,95,.55); color: var(--red); }
 .fb.none { color: #cfcfcf; }
 .fb .fbt { color: var(--text); margin-top: 4px; font-size: 14px; }
+
+/* Mail tab */
+.tabs { display: flex; gap: 6px; margin: 0 0 14px; }
+.tabs button { flex: 1; padding: 9px 10px; font-size: 14px; }
+.tabs button.on { background: var(--cyan); border-color: var(--cyan); color: #00131c; }
+.seg { display: inline-flex; border: 1px solid #3a3a3a; border-radius: 10px; overflow: hidden; }
+.seg button { border: 0; border-radius: 0; padding: 6px 10px; font-size: 13px; }
+.seg button.on { background: #2c2c2c; color: var(--cyan); }
+details.grp { margin-bottom: 10px; }
+details.grp > summary { list-style: none; display: flex; justify-content: space-between; align-items: center; cursor: pointer; font-weight: 700; padding: 8px 2px; border-bottom: 1px solid var(--line); margin-bottom: 10px; }
+details.grp > summary::-webkit-details-marker { display: none; }
+details.grp > summary > span:first-child::before { content: '▸ '; color: var(--muted); }
+details.grp[open] > summary > span:first-child::before { content: '▾ '; }
+.card details summary { cursor: pointer; }
+.acts button[data-ma] { font-size: 14px; padding: 9px 8px; }

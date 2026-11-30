@@ -11,6 +11,7 @@
   var VAPID = 'BGl2nYKhu7qpGstKHrGGHv5NZ5TI7wVPlbrYVAs5hWrT9bJsKqEG5b4AgHMZCJQjx844Mzt12vScr07_fyNcFsk';
   var app = document.getElementById('app');
   var timer = null, data = null, editing = {}, busy = {};
+  var mail = null, mEdit = {}, tab = localStorage.getItem('cj_tab') || 'cust', group = localStorage.getItem('cj_group') || 'topic';
 
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function ago(t) {
@@ -174,6 +175,73 @@
       (r.state === 'send_failed' ? '<p class="small" style="color:var(--red);margin:6px 0 0">' + esc(r.send_error) + '</p>' : '') + '</div>';
   }
 
+
+  var ACCT = { combined: 'combined@', daren: 'daren@', gmail: 'Gmail', distinctink: 'info@' };
+  var TOPIC_ORDER = ['Law practice', 'DistinctInk', 'Real estate', 'Money & bills', 'Travel', 'Family & personal',
+    'Purchases & deliveries', 'Other', 'Notifications & alerts', 'Newsletters & promos'];
+  var QUIET = { 'Notifications & alerts': 1, 'Newsletters & promos': 1 };
+  function tabs() {
+    var nm = mail ? mail.open.length : 0, nc = data && data.waiting ? data.waiting.length : 0;
+    return '<div class="tabs"><button data-tab="cust" class="' + (tab === 'cust' ? 'on' : '') + '">Customers' + (nc ? ' · ' + nc : '') + '</button>' +
+      '<button data-tab="mail" class="' + (tab === 'mail' ? 'on' : '') + '">Mail' + (nm ? ' · ' + nm : '') + '</button></div>';
+  }
+  function mailCard(m) {
+    var k = m.item_key, ed = k in mEdit, hasDraft = m.state === 'review' && m.draft;
+    var head = '<div class="row" style="justify-content:space-between"><span class="small">' + esc(ACCT[m.account] || m.account) + ' · ' + esc(m.from_name || m.from_addr || '') +
+      ' · ' + esc(ago(m.received_at)) + '</span><span class="row" style="gap:6px">' + (m.is_law ? '<span class="pill need">Law</span>' : '') +
+      (group === 'inbox' && m.topic ? '<span class="pill">' + esc(m.topic) + '</span>' : '') + '</span></div>';
+    var body = '<p class="subj" style="margin:8px 0 0">' + esc(m.subject || '') + '</p>' +
+      (m.summary ? '<p class="note" style="margin:4px 0 0">C.J.: ' + esc(m.summary) + '</p>' : (m.state === 'new' ? '<p class="small muted" style="margin:4px 0 0">C.J. is sorting this…</p>' : '')) +
+      '<details style="margin-top:6px"><summary class="small muted">Show email</summary><p class="buyer small">' + esc(m.body || '') + '</p></details>';
+    var draft = '';
+    if (ed) {
+      draft = '<div class="lbl">Your reply</div><textarea data-mt>' + esc(mEdit[k]) + '</textarea>' +
+        '<div class="acts"><button class="go" data-ma="send_mine">Send my version</button><button data-ma="cancel">Cancel</button></div>';
+    } else if (hasDraft) {
+      draft = '<div class="lbl">Draft reply</div><textarea readonly>' + esc(m.draft) + '</textarea>' +
+        (m.cj_note ? '<p class="note small" style="margin:6px 0 0">' + esc(m.cj_note) + '</p>' : '') +
+        '<div class="acts"><button class="go" data-ma="approve">Approve and send</button><button data-ma="edit">Edit</button></div>';
+    } else if (m.wants_draft) {
+      draft = '<p class="small muted" style="margin:10px 0 0">C.J. is drafting a reply…</p>';
+    }
+    var acts = ed ? '' : '<div class="acts" style="margin-top:8px">' +
+      (!hasDraft && !m.wants_draft ? '<button data-ma="draft">Draft</button><button data-ma="write">Write</button>' : '') +
+      '<button data-ma="disregard">Disregard</button><button class="no" data-ma="spam">Spam</button></div>';
+    return '<div class="card' + (m.is_law ? ' needs' : '') + '" data-mk="' + esc(k) + '">' + head + body + draft + acts + '<p class="status" data-ms></p></div>';
+  }
+  function mailRecent(r) {
+    var t = r.state === 'sent' ? 'Sent ' + ago(r.sent_at) : r.state === 'send_failed' ? 'Send failed' : r.state === 'approved' || r.state === 'sending' ? 'Sending…'
+      : r.state === 'disregarded' ? 'Disregarded' : 'Spam';
+    var bad = r.state === 'send_failed' || (r.spam && r.spam.status === 'error') || (r.closeout && r.closeout.status === 'error');
+    var did = r.state === 'spam' && r.spam && r.spam.status !== 'pending' && r.spam.status !== 'working'
+      ? (r.spam.did || []).join('. ') + (r.spam.unsubscribe ? '. Unsubscribe: ' + r.spam.unsubscribe : '') + (r.spam.error ? '. Error: ' + r.spam.error : '')
+      : r.state === 'disregarded' && r.closeout && r.closeout.status !== 'pending' ? (r.closeout.did || r.closeout.error || '')
+      : r.state === 'send_failed' ? r.send_error : '';
+    return '<div class="card"><div class="row" style="justify-content:space-between"><span class="small">' + esc(ACCT[r.account] || r.account) + ' · ' + esc(r.from_name || '') +
+      ' · ' + esc(r.subject || '') + '</span><span class="pill' + (bad ? ' need' : r.state === 'sent' ? ' ok' : '') + '">' + esc(t) + '</span></div>' +
+      (did ? '<p class="small" style="margin:6px 0 0;color:var(' + (bad ? '--red' : '--green') + ')">What C.J. did: ' + esc(did) + '</p>' : '') + '</div>';
+  }
+  function renderMail() {
+    var open = (mail && mail.open) || [], groups = {}, order;
+    open.forEach(function (m) { var g = group === 'inbox' ? (ACCT[m.account] || m.account) : (m.topic || 'Being sorted'); (groups[g] = groups[g] || []).push(m); });
+    order = group === 'inbox' ? ['combined@', 'daren@', 'Gmail', 'info@'] : ['Being sorted'].concat(TOPIC_ORDER);
+    Object.keys(groups).forEach(function (g) { if (order.indexOf(g) < 0) order.push(g); });
+    var html = '<div class="row" style="justify-content:space-between;margin-bottom:10px"><span class="small muted">' + open.length + ' open · ' +
+      (mail ? 'updated ' + esc(ago(mail.as_of)) : '') + '</span><span class="seg"><button data-grp="topic" class="' + (group === 'topic' ? 'on' : '') + '">By topic</button>' +
+      '<button data-grp="inbox" class="' + (group === 'inbox' ? 'on' : '') + '">By inbox</button></span></div>';
+    order.forEach(function (g) {
+      var L = groups[g]; if (!L || !L.length) return;
+      var quiet = group === 'topic' && QUIET[g];
+      var isOpen = window.cjOpen && (g in window.cjOpen) ? window.cjOpen[g] : !quiet;
+      html += '<details class="grp"' + (isOpen ? ' open' : '') + ' data-g="' + esc(g) + '"><summary><span>' + esc(g) + '</span><span class="row" style="gap:8px"><span class="pill">' + L.length + '</span>' +
+        (quiet ? '<button data-gall="' + esc(g) + '" style="font-size:12px;padding:4px 10px">Disregard all</button>' : '') + '</span></summary>' + L.map(mailCard).join('') + '</details>';
+    });
+    if (!open.length) html += '<div class="empty"><div class="big">Inbox handled</div>Nothing open from the last two days.</div>';
+    var rec = (mail && mail.recent) || [];
+    if (rec.length) html += '<div class="lbl" style="margin-top:22px">Last 3 days</div><div class="recent">' + rec.map(mailRecent).join('') + '</div>';
+    return html;
+  }
+
   function render() {
     var w = (data && data.waiting) || [], rec = (data && data.recent) || [];
     setBadge(w.length);
@@ -184,16 +252,55 @@
     app.innerHTML =
       '<div class="top"><div class="who"><div class="av">CJ</div><div><div class="title">C.J.</div><div class="small muted">' +
       (data ? 'Updated ' + esc(ago(data.as_of)) : '') + (data && data.pending_draft ? ' · drafting ' + data.pending_draft : '') + '</div></div></div>' +
-      '<span class="pill' + (w.length ? ' warn' : '') + '">' + w.length + ' waiting</span></div>' + installHint + pushBanner +
+      '<span class="pill' + (w.length ? ' warn' : '') + '">' + w.length + ' waiting</span></div>' + installHint + pushBanner + tabs() +
+      (tab === 'mail' ? renderMail() : (
       (w.length ? w.map(card).join('') : '<div class="empty"><div class="big">All caught up</div>Nothing waiting for you.</div>') +
       (rec.length ? '<div class="lbl" style="margin-top:22px">Last 3 days</div><div class="recent">' + rec.map(recentRow).join('') + '</div>' : '') +
-      ((data && data.skipped && data.skipped.length) ? '<div class="lbl" style="margin-top:22px">Not drafted by C.J. (no reply needed, or not a customer)</div><div class="recent">' + data.skipped.map(skippedRow).join('') + '</div>' : '') +
+      ((data && data.skipped && data.skipped.length) ? '<div class="lbl" style="margin-top:22px">Not drafted by C.J. (no reply needed, or not a customer)</div><div class="recent">' + data.skipped.map(skippedRow).join('') + '</div>' : ''))) +
       '<p class="center small muted" style="margin-top:26px"><button id="so" style="font-size:13px;padding:6px 12px">Sign out</button></p>';
     var np = document.getElementById('np'); if (np) np.onclick = enablePush;
     loadPhotos();
     document.getElementById('so').onclick = function () { localStorage.removeItem(SKEY); showLogin(); };
   }
 
+
+  app.addEventListener('click', async function (ev) {
+    var tb = ev.target.closest('button[data-tab]'); if (tb) { tab = tb.getAttribute('data-tab'); localStorage.setItem('cj_tab', tab); render(); return; }
+    var gb = ev.target.closest('button[data-grp]'); if (gb) { group = gb.getAttribute('data-grp'); localStorage.setItem('cj_group', group); render(); return; }
+    var ga = ev.target.closest('button[data-gall]');
+    if (ga) {
+      ev.preventDefault(); var g = ga.getAttribute('data-gall');
+      var L = ((mail && mail.open) || []).filter(function (m) { return (m.topic || 'Being sorted') === g && m.state !== 'review'; });
+      if (!L.length || !confirm('Disregard all ' + L.length + ' in ' + g + '? They get marked read in Gmail and leave this list. Nothing is sent.')) return;
+      ga.disabled = true;
+      for (var i = 0; i < L.length; i++) { try { await rpc('cj_mail_decide', { p_key: L[i].item_key, p_action: 'disregard' }); } catch (e) {} }
+      loadMail(); return;
+    }
+    var btn = ev.target.closest('button[data-ma]'); if (!btn) return;
+    var c = btn.closest('[data-mk]'), k = c.getAttribute('data-mk'), a = btn.getAttribute('data-ma'), st = c.querySelector('[data-ms]');
+    var m = ((mail && mail.open) || []).filter(function (x) { return x.item_key === k; })[0] || {};
+    if (a === 'edit') { mEdit[k] = m.draft || ''; render(); return; }
+    if (a === 'write') { mEdit[k] = ''; render(); var t = app.querySelector('[data-mk="' + CSS.escape(k) + '"] [data-mt]'); if (t) t.focus(); return; }
+    if (a === 'cancel') { delete mEdit[k]; render(); return; }
+    var args = { p_key: k, p_action: a };
+    if (a === 'send_mine') { var txt = c.querySelector('[data-mt]').value.trim(); if (!txt) { st.style.color = 'var(--red)'; st.textContent = 'Write a reply first'; return; } args.p_text = txt; }
+    if (a === 'spam' && !confirm('Mark this as spam? It gets reported in Gmail, and C.J. unsubscribes if the sender offers a safe way.')) return;
+    if ((a === 'approve' || a === 'send_mine') && !confirm('Send this reply to ' + (m.from_addr || 'the sender') + '?')) return;
+    btn.disabled = true;
+    try {
+      await rpc('cj_mail_decide', args); delete mEdit[k];
+      st.style.color = 'var(--green)';
+      st.textContent = a === 'draft' ? 'C.J. will draft it within a few minutes.' : a === 'disregard' ? 'Disregarded. Marked read in Gmail.' :
+        a === 'spam' ? 'Marked as spam. Done within 2 minutes; see Last 3 days.' : 'Approved. Sends within 2 minutes.';
+      setTimeout(loadMail, 900);
+    } catch (e) { st.style.color = 'var(--red)'; st.textContent = e.message; btn.disabled = false; }
+  });
+  app.addEventListener('input', function (ev) {
+    var t = ev.target.closest('[data-mt]'); if (!t) return; mEdit[t.closest('[data-mk]').getAttribute('data-mk')] = t.value;
+  });
+  app.addEventListener('toggle', function (ev) {
+    var d = ev.target; if (d.classList && d.classList.contains('grp')) { (window.cjOpen = window.cjOpen || {})[d.getAttribute('data-g')] = d.open; }
+  }, true);
   app.addEventListener('click', function (ev) {
     var im = ev.target.closest('img[data-p]'); if (!im || !im.src) return;
     var lb = document.createElement('div'); lb.className = 'lightbox'; lb.innerHTML = '<img src="' + im.src + '" alt="">';
@@ -252,7 +359,7 @@
   async function resubscribe() {
     try {
       if (!('PushManager' in window)) { pushState = 'no-push'; return diag('boot-v6-no-push'); }
-      diag('boot-v10');
+      diag('boot-v11');
       var reg = await Promise.race([navigator.serviceWorker.ready, new Promise(function (_, no) { setTimeout(function () { no(new Error('service worker not ready after 8s')); }, 8000); })]);
       try { pushState = await reg.pushManager.permissionState({ userVisibleOnly: true }); } catch (e) {}
       var sub = await reg.pushManager.getSubscription();
@@ -263,10 +370,14 @@
     } catch (e) { diag('resubscribe-failed', e); }
   }
 
+  async function loadMail() {
+    try { mail = await rpc('cj_mail_queue'); if (!Object.keys(mEdit).length && !Object.keys(editing).length) render(); } catch (e) {}
+  }
   async function load() {
     try {
-      var anyEditing = Object.keys(editing).length > 0;
-      data = await rpc('cj_queue');
+      var anyEditing = Object.keys(editing).length > 0 || Object.keys(mEdit).length > 0;
+      var both = await Promise.all([rpc('cj_queue'), rpc('cj_mail_queue').catch(function () { return mail; })]);
+      data = both[0]; mail = both[1];
       if (!anyEditing) render();
     } catch (e) { if (e.message !== 'Signed out') { if (e.status === 403 || /not allowed/.test(e.message)) showLogin('This login can’t use C.J.'); else app.insertAdjacentHTML('afterbegin', '<p class="err">' + esc(e.message) + '</p>'); } }
   }
