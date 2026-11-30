@@ -229,8 +229,9 @@
   }
   async function resubscribe() {
     try {
-      if (!('PushManager' in window)) { pushState = 'no-push'; return diag('resubscribe'); }
-      var reg = await navigator.serviceWorker.ready;
+      if (!('PushManager' in window)) { pushState = 'no-push'; return diag('boot-v6-no-push'); }
+      diag('boot-v6');
+      var reg = await Promise.race([navigator.serviceWorker.ready, new Promise(function (_, no) { setTimeout(function () { no(new Error('service worker not ready after 8s')); }, 8000); })]);
       try { pushState = await reg.pushManager.permissionState({ userVisibleOnly: true }); } catch (e) {}
       var sub = await reg.pushManager.getSubscription();
       if (!sub && (pushState === 'granted' || Notification.permission === 'granted'))
