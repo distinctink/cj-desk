@@ -55,8 +55,9 @@ button:disabled { opacity: .5; }
 .fb .fbt { color: var(--text); margin-top: 4px; font-size: 14px; }
 
 /* Mail tab */
-.tabs { display: flex; gap: 6px; margin: 0 0 14px; }
-.tabs button { flex: 1; padding: 9px 10px; font-size: 14px; }
+.tabs { display: flex; gap: 6px; margin: 0 0 14px; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+.tabs::-webkit-scrollbar { display: none; }
+.tabs button { flex: 1 0 auto; padding: 9px 12px; font-size: 14px; white-space: nowrap; }
 .tabs button.on { background: var(--cyan); border-color: var(--cyan); color: #00131c; }
 .seg { display: inline-flex; border: 1px solid #3a3a3a; border-radius: 10px; overflow: hidden; }
 .seg button { border: 0; border-radius: 0; padding: 6px 10px; font-size: 13px; }
@@ -68,3 +69,6 @@ details.grp > summary > span:first-child::before { content: '▸ '; color: var(-
 details.grp[open] > summary > span:first-child::before { content: '▾ '; }
 .card details summary { cursor: pointer; }
 .acts button[data-ma] { font-size: 14px; padding: 9px 8px; }
+
+.small-acts { flex-wrap: wrap; }
+.small-acts button { flex: 1 1 40%; font-size: 13px !important; padding: 8px 6px !important; }

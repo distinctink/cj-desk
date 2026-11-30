@@ -12,6 +12,8 @@
   var app = document.getElementById('app');
   var timer = null, data = null, editing = {}, busy = {};
   var mail = null, mEdit = {}, tab = localStorage.getItem('cj_tab') || 'cust', group = localStorage.getItem('cj_group') || 'topic';
+  if (group === 'inbox') group = 'newest';
+  if (tab === 'mail') tab = 'combined';
 
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function ago(t) {
@@ -180,16 +182,21 @@
   var TOPIC_ORDER = ['Law practice', 'DistinctInk', 'Real estate', 'Money & bills', 'Travel', 'Family & personal',
     'Purchases & deliveries', 'Other', 'Notifications & alerts', 'Newsletters & promos'];
   var QUIET = { 'Notifications & alerts': 1, 'Newsletters & promos': 1 };
+  var BOXES = ['combined', 'daren', 'gmail', 'distinctink'];
   function tabs() {
-    var nm = mail ? mail.open.length : 0, nc = data && data.waiting ? data.waiting.length : 0;
-    return '<div class="tabs"><button data-tab="cust" class="' + (tab === 'cust' ? 'on' : '') + '">Customers' + (nc ? ' · ' + nc : '') + '</button>' +
-      '<button data-tab="mail" class="' + (tab === 'mail' ? 'on' : '') + '">Mail' + (nm ? ' · ' + nm : '') + '</button></div>';
+    var nc = data && data.waiting ? data.waiting.length : 0, open = (mail && mail.open) || [];
+    var h = '<div class="tabs"><button data-tab="cust" class="' + (tab === 'cust' ? 'on' : '') + '">Customers' + (nc ? ' ' + nc : '') + '</button>';
+    BOXES.forEach(function (b) {
+      var n = open.filter(function (m) { return m.account === b; }).length;
+      h += '<button data-tab="' + b + '" class="' + (tab === b ? 'on' : '') + '">' + esc(ACCT[b]) + (n ? ' ' + n : '') + '</button>';
+    });
+    return h + '</div>';
   }
   function mailCard(m) {
     var k = m.item_key, ed = k in mEdit, hasDraft = m.state === 'review' && m.draft;
     var head = '<div class="row" style="justify-content:space-between"><span class="small">' + esc(ACCT[m.account] || m.account) + ' · ' + esc(m.from_name || m.from_addr || '') +
       ' · ' + esc(ago(m.received_at)) + '</span><span class="row" style="gap:6px">' + (m.is_law ? '<span class="pill need">Law</span>' : '') +
-      (group === 'inbox' && m.topic ? '<span class="pill">' + esc(m.topic) + '</span>' : '') + '</span></div>';
+      (group === 'newest' && m.topic ? '<span class="pill">' + esc(m.topic) + '</span>' : '') + '</span></div>';
     var body = '<p class="subj" style="margin:8px 0 0">' + esc(m.subject || '') + '</p>' +
       (m.summary ? '<p class="note" style="margin:4px 0 0">C.J.: ' + esc(m.summary) + '</p>' : (m.state === 'new' ? '<p class="small muted" style="margin:4px 0 0">C.J. is sorting this…</p>' : '')) +
       '<details style="margin-top:6px"><summary class="small muted">Show email</summary><p class="buyer small">' + esc(m.body || '') + '</p></details>';
@@ -204,31 +211,32 @@
     } else if (m.wants_draft) {
       draft = '<p class="small muted" style="margin:10px 0 0">C.J. is drafting a reply…</p>';
     }
-    var acts = ed ? '' : '<div class="acts" style="margin-top:8px">' +
-      (!hasDraft && !m.wants_draft ? '<button data-ma="draft">Draft</button><button data-ma="write">Write</button>' : '') +
-      '<button data-ma="disregard">Disregard</button><button class="no" data-ma="spam">Spam</button></div>';
+    var acts = ed ? '' : (!hasDraft && !m.wants_draft && !QUIET[m.topic] ? '<div class="acts" style="margin-top:8px"><button data-ma="draft">Draft</button><button data-ma="write">Write</button></div>' : '') +
+      '<div class="acts small-acts" style="margin-top:8px"><button data-ma="disregard">Disregard</button><button data-ma="mute">Always disregard</button>' +
+      (m.unsub ? '<button data-ma="unsubscribe">Unsubscribe</button>' : '') + '<button class="no" data-ma="spam">Spam</button></div>';
     return '<div class="card' + (m.is_law ? ' needs' : '') + '" data-mk="' + esc(k) + '">' + head + body + draft + acts + '<p class="status" data-ms></p></div>';
   }
   function mailRecent(r) {
     var t = r.state === 'sent' ? 'Sent ' + ago(r.sent_at) : r.state === 'send_failed' ? 'Send failed' : r.state === 'approved' || r.state === 'sending' ? 'Sending…'
-      : r.state === 'disregarded' ? 'Disregarded' : 'Spam';
-    var bad = r.state === 'send_failed' || (r.spam && r.spam.status === 'error') || (r.closeout && r.closeout.status === 'error');
+      : r.state === 'disregarded' ? 'Disregarded' : r.state === 'unsubscribed' ? (r.closeout && r.closeout.status === 'needs_daren' ? 'Unsubscribe: your turn' : 'Unsubscribed') : 'Spam';
+    var bad = r.state === 'send_failed' || (r.spam && r.spam.status === 'error') || (r.closeout && (r.closeout.status === 'error' || r.closeout.status === 'needs_daren'));
     var did = r.state === 'spam' && r.spam && r.spam.status !== 'pending' && r.spam.status !== 'working'
       ? (r.spam.did || []).join('. ') + (r.spam.unsubscribe ? '. Unsubscribe: ' + r.spam.unsubscribe : '') + (r.spam.error ? '. Error: ' + r.spam.error : '')
-      : r.state === 'disregarded' && r.closeout && r.closeout.status !== 'pending' ? (r.closeout.did || r.closeout.error || '')
+      : (r.state === 'disregarded' || r.state === 'unsubscribed') && r.closeout && r.closeout.status !== 'pending' && r.closeout.status !== 'working' ? (r.closeout.did || '') + (r.closeout.error ? '. Error: ' + r.closeout.error : '')
       : r.state === 'send_failed' ? r.send_error : '';
     return '<div class="card"><div class="row" style="justify-content:space-between"><span class="small">' + esc(ACCT[r.account] || r.account) + ' · ' + esc(r.from_name || '') +
       ' · ' + esc(r.subject || '') + '</span><span class="pill' + (bad ? ' need' : r.state === 'sent' ? ' ok' : '') + '">' + esc(t) + '</span></div>' +
-      (did ? '<p class="small" style="margin:6px 0 0;color:var(' + (bad ? '--red' : '--green') + ')">What C.J. did: ' + esc(did) + '</p>' : '') + '</div>';
+      (did ? '<p class="small" style="margin:6px 0 0;color:var(' + (bad ? '--red' : '--green') + ')">What C.J. did: ' + esc(did) + '</p>' : '') +
+      (r.closeout && r.closeout.url && /^https?:\/\//i.test(r.closeout.url) ? '<p class="small" style="margin:6px 0 0"><a href="' + esc(r.closeout.url) + '" target="_blank" rel="noopener noreferrer">Open the unsubscribe page</a></p>' : '') + '</div>';
   }
   function renderMail() {
-    var open = (mail && mail.open) || [], groups = {}, order;
-    open.forEach(function (m) { var g = group === 'inbox' ? (ACCT[m.account] || m.account) : (m.topic || 'Being sorted'); (groups[g] = groups[g] || []).push(m); });
-    order = group === 'inbox' ? ['combined@', 'daren@', 'Gmail', 'info@'] : ['Being sorted'].concat(TOPIC_ORDER);
+    var open = ((mail && mail.open) || []).filter(function (m) { return m.account === tab; }), groups = {}, order;
+    open.forEach(function (m) { var g = group === 'newest' ? 'All, newest first' : (m.topic || 'Being sorted'); (groups[g] = groups[g] || []).push(m); });
+    order = group === 'newest' ? ['All, newest first'] : ['Being sorted'].concat(TOPIC_ORDER);
     Object.keys(groups).forEach(function (g) { if (order.indexOf(g) < 0) order.push(g); });
     var html = '<div class="row" style="justify-content:space-between;margin-bottom:10px"><span class="small muted">' + open.length + ' open · ' +
       (mail ? 'updated ' + esc(ago(mail.as_of)) : '') + '</span><span class="seg"><button data-grp="topic" class="' + (group === 'topic' ? 'on' : '') + '">By topic</button>' +
-      '<button data-grp="inbox" class="' + (group === 'inbox' ? 'on' : '') + '">By inbox</button></span></div>';
+      '<button data-grp="newest" class="' + (group === 'newest' ? 'on' : '') + '">Newest first</button></span></div>';
     order.forEach(function (g) {
       var L = groups[g]; if (!L || !L.length) return;
       var quiet = group === 'topic' && QUIET[g];
@@ -237,8 +245,13 @@
         (quiet ? '<button data-gall="' + esc(g) + '" style="font-size:12px;padding:4px 10px">Disregard all</button>' : '') + '</span></summary>' + L.map(mailCard).join('') + '</details>';
     });
     if (!open.length) html += '<div class="empty"><div class="big">Inbox handled</div>Nothing open from the last two days.</div>';
-    var rec = (mail && mail.recent) || [];
+    var rec = ((mail && mail.recent) || []).filter(function (r) { return r.account === tab; });
     if (rec.length) html += '<div class="lbl" style="margin-top:22px">Last 3 days</div><div class="recent">' + rec.map(mailRecent).join('') + '</div>';
+    var rules = (mail && mail.rules) || [];
+    if (rules.length) html += '<details class="grp" style="margin-top:22px"><summary><span>Always disregarded (all mailboxes)</span><span class="pill">' + rules.length + '</span></summary>' +
+      rules.map(function (r) { return '<div class="card" style="padding:10px 14px"><div class="row" style="justify-content:space-between"><span class="small">' +
+        (r.kind === 'domain' ? 'Anyone at ' : '') + esc(r.value) + (r.example_subject ? ' · e.g. ' + esc(r.example_subject) : '') + ' · caught ' + r.hits + '</span>' +
+        '<button data-unmute="' + r.id + '" style="font-size:12px;padding:4px 10px">Stop</button></div></div>'; }).join('') + '</details>';
     return html;
   }
 
@@ -253,7 +266,7 @@
       '<div class="top"><div class="who"><div class="av">CJ</div><div><div class="title">C.J.</div><div class="small muted">' +
       (data ? 'Updated ' + esc(ago(data.as_of)) : '') + (data && data.pending_draft ? ' · drafting ' + data.pending_draft : '') + '</div></div></div>' +
       '<span class="pill' + (w.length ? ' warn' : '') + '">' + w.length + ' waiting</span></div>' + installHint + pushBanner + tabs() +
-      (tab === 'mail' ? renderMail() : (
+      (tab !== 'cust' ? renderMail() : (
       (w.length ? w.map(card).join('') : '<div class="empty"><div class="big">All caught up</div>Nothing waiting for you.</div>') +
       (rec.length ? '<div class="lbl" style="margin-top:22px">Last 3 days</div><div class="recent">' + rec.map(recentRow).join('') + '</div>' : '') +
       ((data && data.skipped && data.skipped.length) ? '<div class="lbl" style="margin-top:22px">Not drafted by C.J. (no reply needed, or not a customer)</div><div class="recent">' + data.skipped.map(skippedRow).join('') + '</div>' : ''))) +
@@ -270,12 +283,14 @@
     var ga = ev.target.closest('button[data-gall]');
     if (ga) {
       ev.preventDefault(); var g = ga.getAttribute('data-gall');
-      var L = ((mail && mail.open) || []).filter(function (m) { return (m.topic || 'Being sorted') === g && m.state !== 'review'; });
+      var L = ((mail && mail.open) || []).filter(function (m) { return m.account === tab && (m.topic || 'Being sorted') === g && m.state !== 'review'; });
       if (!L.length || !confirm('Disregard all ' + L.length + ' in ' + g + '? They get marked read in Gmail and leave this list. Nothing is sent.')) return;
       ga.disabled = true;
       for (var i = 0; i < L.length; i++) { try { await rpc('cj_mail_decide', { p_key: L[i].item_key, p_action: 'disregard' }); } catch (e) {} }
       loadMail(); return;
     }
+    var um = ev.target.closest('button[data-unmute]');
+    if (um) { ev.preventDefault(); um.disabled = true; try { await rpc('cj_mail_unmute', { p_id: +um.getAttribute('data-unmute') }); } catch (e) {} loadMail(); return; }
     var btn = ev.target.closest('button[data-ma]'); if (!btn) return;
     var c = btn.closest('[data-mk]'), k = c.getAttribute('data-mk'), a = btn.getAttribute('data-ma'), st = c.querySelector('[data-ms]');
     var m = ((mail && mail.open) || []).filter(function (x) { return x.item_key === k; })[0] || {};
@@ -283,6 +298,15 @@
     if (a === 'write') { mEdit[k] = ''; render(); var t = app.querySelector('[data-mk="' + CSS.escape(k) + '"] [data-mt]'); if (t) t.focus(); return; }
     if (a === 'cancel') { delete mEdit[k]; render(); return; }
     var args = { p_key: k, p_action: a };
+    if (a === 'mute') {
+      var dom = (m.from_addr || '').split('@')[1] || '';
+      var ch = prompt('Always disregard mail like this. Future emails are marked read and kept off this list (they stay in your inbox).\n\n' +
+        'Type 1 for this sender only: ' + (m.from_addr || '') + '\nType 2 for anyone at ' + dom, '1');
+      if (ch === null) return;
+      args.p_action = String(ch).trim() === '2' ? 'mute_domain' : 'mute_sender';
+    }
+    if (a === 'unsubscribe' && !confirm(m.unsub === 'web' ? 'This sender only has an unsubscribe web page. C.J. marks this read and gives you the link to open. Continue?' :
+      'Unsubscribe from ' + (m.from_addr || 'this sender') + '? Not reported as spam.')) return;
     if (a === 'send_mine') { var txt = c.querySelector('[data-mt]').value.trim(); if (!txt) { st.style.color = 'var(--red)'; st.textContent = 'Write a reply first'; return; } args.p_text = txt; }
     if (a === 'spam' && !confirm('Mark this as spam? It gets reported in Gmail, and C.J. unsubscribes if the sender offers a safe way.')) return;
     if ((a === 'approve' || a === 'send_mine') && !confirm('Send this reply to ' + (m.from_addr || 'the sender') + '?')) return;
@@ -291,6 +315,7 @@
       await rpc('cj_mail_decide', args); delete mEdit[k];
       st.style.color = 'var(--green)';
       st.textContent = a === 'draft' ? 'C.J. will draft it within a few minutes.' : a === 'disregard' ? 'Disregarded. Marked read in Gmail.' :
+        a === 'mute' ? 'Done. This and future ones like it are disregarded.' : a === 'unsubscribe' ? 'Unsubscribing within 2 minutes; see Last 3 days.' :
         a === 'spam' ? 'Marked as spam. Done within 2 minutes; see Last 3 days.' : 'Approved. Sends within 2 minutes.';
       setTimeout(loadMail, 900);
     } catch (e) { st.style.color = 'var(--red)'; st.textContent = e.message; btn.disabled = false; }
@@ -359,7 +384,7 @@
   async function resubscribe() {
     try {
       if (!('PushManager' in window)) { pushState = 'no-push'; return diag('boot-v6-no-push'); }
-      diag('boot-v11');
+      diag('boot-v12');
       var reg = await Promise.race([navigator.serviceWorker.ready, new Promise(function (_, no) { setTimeout(function () { no(new Error('service worker not ready after 8s')); }, 8000); })]);
       try { pushState = await reg.pushManager.permissionState({ userVisibleOnly: true }); } catch (e) {}
       var sub = await reg.pushManager.getSubscription();
