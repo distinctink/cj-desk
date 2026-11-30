@@ -76,10 +76,23 @@
   function chName(c) { return CH[c] || c; }
   function skippedRow(r) {
     return '<div class="card" data-k="' + esc(r.msg_key) + '"><div class="row" style="justify-content:space-between"><span class="small">' + esc(chName(r.channel)) + ' · ' + esc(r.buyer || '') + '</span>' +
-      '<button data-a="unskip" style="font-size:13px;padding:6px 10px">Draft it</button></div>' +
+      '<span class="row" style="gap:6px"><button data-a="unskip" style="font-size:13px;padding:6px 10px">Draft it</button>' +
+      '<button data-a="dismiss" style="font-size:13px;padding:6px 10px">Clear</button></span></div>' +
       '<p class="small" style="margin:6px 0 0">' + esc(r.subject || '') + '</p>' +
       '<p class="small muted" style="margin:4px 0 0">' + esc(r.buyer_text || '') + '</p>' + photos(r) +
-      '<p class="note small" style="margin:6px 0 0">C.J.: ' + esc(r.cj_note || '') + '</p><p class="status" data-s></p></div>';
+      '<p class="note small" style="margin:6px 0 0">C.J.: ' + esc(r.cj_note || '') + '</p>' + didLine(r) + '<p class="status" data-s></p></div>';
+  }
+  function didLine(r) {
+    var c = r.closeout, where = r.channel && r.channel.indexOf('ebay') === 0 ? 'eBay' : r.channel === 'amazon' ? 'Amazon' : 'Gmail';
+    var t = 'Received ' + ago(r.received_at) + '. ';
+    if (r.state === 'cj_skipped') t += 'Left unread so you can decide. Nothing sent.';
+    else if (!c) t += 'Nothing sent. Marking it read in ' + where + '\u2026';
+    else if (c.status === 'error') t += 'Nothing sent. Could not mark it read in ' + where + ': ' + (c.error || '');
+    else if (c.status === 'waiting_seller_central') t += 'Nothing sent. Marked read in Gmail; marking No response needed in Seller Central\u2026';
+    else if (c.status === 'needs_daren') t += 'Nothing sent. Mark it No response needed in Seller Central.';
+    else t += 'Nothing sent. Marked read in ' + where + (c.ebay_read || c.gmail_read ? ' (' + (c.ebay_read || c.gmail_read) + ' message' + ((c.ebay_read || c.gmail_read) > 1 ? 's' : '') + ')' : '') + (r.channel === 'amazon' ? ' and marked No response needed in Amazon' : '') + '.';
+    var bad = c && (c.status === 'error' || c.status === 'needs_daren');
+    return '<p class="small" style="margin:6px 0 0;color:var(' + (bad ? '--red' : '--green') + ')">What C.J. did: ' + esc(t) + '</p>';
   }
 
   function feedback(m) {
@@ -183,6 +196,7 @@
     var btn = ev.target.closest('button[data-a]'); if (!btn) return;
     var c = btn.closest('[data-k]'), k = c.getAttribute('data-k'), a = btn.getAttribute('data-a');
     var ta = c.querySelector('[data-t]'), st = c.querySelector('[data-s]');
+    if (a === 'dismiss') { btn.disabled = true; try { await rpc('cj_dismiss', { p_key: k }); var cd = btn.closest('.card'); if (cd) cd.remove(); } catch (e) { st.style.color = 'var(--red)'; st.textContent = e.message; btn.disabled = false; } return; }
     if (a === 'unskip') { btn.disabled = true; try { await rpc('cj_unskip', { p_key: k }); st.style.color = 'var(--green)'; st.textContent = 'Sent back to C.J. She drafts it on her next pass.'; setTimeout(load, 900); } catch (e) { st.style.color = 'var(--red)'; st.textContent = e.message; btn.disabled = false; } return; }
     if (a === 'edit') { var m = data.waiting.filter(function (x) { return x.msg_key === k; })[0]; editing[k] = m.draft_reply; render(); var t = app.querySelector('[data-k="' + CSS.escape(k) + '"] [data-t]'); t.focus(); return; }
     if (a === 'cancel') { delete editing[k]; render(); return; }
@@ -230,7 +244,7 @@
   async function resubscribe() {
     try {
       if (!('PushManager' in window)) { pushState = 'no-push'; return diag('boot-v6-no-push'); }
-      diag('boot-v8');
+      diag('boot-v9');
       var reg = await Promise.race([navigator.serviceWorker.ready, new Promise(function (_, no) { setTimeout(function () { no(new Error('service worker not ready after 8s')); }, 8000); })]);
       try { pushState = await reg.pushManager.permissionState({ userVisibleOnly: true }); } catch (e) {}
       var sub = await reg.pushManager.getSubscription();
