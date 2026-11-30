@@ -77,7 +77,8 @@
   function skippedRow(r) {
     return '<div class="card" data-k="' + esc(r.msg_key) + '"><div class="row" style="justify-content:space-between"><span class="small">' + esc(chName(r.channel)) + ' · ' + esc(r.buyer || '') + '</span>' +
       '<span class="row" style="gap:6px"><button data-a="unskip" style="font-size:13px;padding:6px 10px">Draft it</button>' +
-      '<button data-a="dismiss" style="font-size:13px;padding:6px 10px">Clear</button></span></div>' +
+      '<button data-a="dismiss" style="font-size:13px;padding:6px 10px">Clear</button>' +
+      '<button class="no" data-a="spam" style="font-size:13px;padding:6px 10px">Spam</button></span></div>' +
       '<p class="small" style="margin:6px 0 0">' + esc(r.subject || '') + '</p>' +
       '<p class="small muted" style="margin:4px 0 0">' + esc(r.buyer_text || '') + '</p>' + photos(r) +
       '<p class="note small" style="margin:6px 0 0">C.J.: ' + esc(r.cj_note || '') + '</p>' + didLine(r) + '<p class="status" data-s></p></div>';
@@ -146,7 +147,7 @@
       '<div class="acts">' + (ed
         ? '<button class="go" data-a="send-edit"' + (b ? ' disabled' : '') + '>Send my version</button><button data-a="cancel">Cancel</button>'
         : '<button class="go" data-a="approve"' + (b ? ' disabled' : '') + '>Approve and send</button><button data-a="edit">Edit</button><button class="no" data-a="reject"' + (b ? ' disabled' : '') + '>Reject</button>') +
-      '</div>' + (ed ? '' : '<div class="acts" style="margin-top:8px"><button data-a="no_reply"' + (b ? ' disabled' : '') + '>No reply needed</button></div>') +
+      '</div>' + (ed ? '' : '<div class="acts" style="margin-top:8px"><button data-a="no_reply"' + (b ? ' disabled' : '') + '>No reply needed</button><button class="no" data-a="spam"' + (b ? ' disabled' : '') + '>Spam</button></div>') +
       '<p class="status" data-s></p></div>';
   }
   function noReplyLabel(r) {
@@ -162,7 +163,13 @@
       : r.state === 'approved' || r.state === 'sending' ? '<span class="pill warn">Sending…</span>'
       : r.state === 'send_failed' ? '<span class="pill need">Send failed</span>'
       : r.state === 'no_reply' ? '<span class="pill' + (r.closeout && r.closeout.status === 'needs_daren' ? ' need' : '') + '">' + esc(noReplyLabel(r)) + '</span>'
+      : r.state === 'spam' ? '<span class="pill' + (r.spam && r.spam.status === 'error' ? ' need' : '') + '">' + (!r.spam || r.spam.status === 'pending' ? 'Spam · working\u2026' : r.spam.status === 'error' ? 'Spam · failed' : 'Spam · done') + '</span>'
       : '<span class="pill">Rejected</span>';
+    if (r.state === 'spam' && r.spam && r.spam.status !== 'pending') {
+      var sp = r.spam, txt = (sp.did || []).join('. ') + (sp.unsubscribe ? '. Unsubscribe: ' + sp.unsubscribe : '') + (sp.error ? '. Error: ' + sp.error : '');
+      return '<div class="card"><div class="row" style="justify-content:space-between"><span class="small">' + esc(chName(r.channel)) + ' · ' + esc(r.buyer || '') + '</span>' + st + '</div>' +
+        '<p class="small" style="margin:6px 0 0;color:var(' + (sp.status === 'error' ? '--red' : '--green') + ')">What C.J. did: ' + esc(txt) + '</p></div>';
+    }
     return '<div class="card"><div class="row" style="justify-content:space-between"><span class="small">' + esc(chName(r.channel)) + ' · ' + esc(r.buyer || '') + '</span>' + st + '</div>' +
       (r.state === 'send_failed' ? '<p class="small" style="color:var(--red);margin:6px 0 0">' + esc(r.send_error) + '</p>' : '') + '</div>';
   }
@@ -196,6 +203,7 @@
     var btn = ev.target.closest('button[data-a]'); if (!btn) return;
     var c = btn.closest('[data-k]'), k = c.getAttribute('data-k'), a = btn.getAttribute('data-a');
     var ta = c.querySelector('[data-t]'), st = c.querySelector('[data-s]');
+    if (a === 'spam') { if (!confirm('Mark this as spam? C.J. will clear it, report it where it came from, and unsubscribe if the sender offers a way.')) return; btn.disabled = true; try { await rpc('cj_spam', { p_key: k }); st.style.color = 'var(--green)'; st.textContent = 'Marked as spam. C.J. handles it within 2 minutes; see Recent for what she did.'; setTimeout(load, 900); } catch (e) { st.style.color = 'var(--red)'; st.textContent = e.message; btn.disabled = false; } return; }
     if (a === 'dismiss') { btn.disabled = true; try { await rpc('cj_dismiss', { p_key: k }); var cd = btn.closest('.card'); if (cd) cd.remove(); } catch (e) { st.style.color = 'var(--red)'; st.textContent = e.message; btn.disabled = false; } return; }
     if (a === 'unskip') { btn.disabled = true; try { await rpc('cj_unskip', { p_key: k }); st.style.color = 'var(--green)'; st.textContent = 'Sent back to C.J. She drafts it on her next pass.'; setTimeout(load, 900); } catch (e) { st.style.color = 'var(--red)'; st.textContent = e.message; btn.disabled = false; } return; }
     if (a === 'edit') { var m = data.waiting.filter(function (x) { return x.msg_key === k; })[0]; editing[k] = m.draft_reply; render(); var t = app.querySelector('[data-k="' + CSS.escape(k) + '"] [data-t]'); t.focus(); return; }
@@ -244,7 +252,7 @@
   async function resubscribe() {
     try {
       if (!('PushManager' in window)) { pushState = 'no-push'; return diag('boot-v6-no-push'); }
-      diag('boot-v9');
+      diag('boot-v10');
       var reg = await Promise.race([navigator.serviceWorker.ready, new Promise(function (_, no) { setTimeout(function () { no(new Error('service worker not ready after 8s')); }, 8000); })]);
       try { pushState = await reg.pushManager.permissionState({ userVisibleOnly: true }); } catch (e) {}
       var sub = await reg.pushManager.getSubscription();
