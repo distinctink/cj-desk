@@ -212,7 +212,7 @@
   function u8(b64) { var p = '='.repeat((4 - b64.length % 4) % 4), s = atob((b64 + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(s, function (c) { return c.charCodeAt(0); }); }
   async function enablePush() {
     try {
-      var perm = await Notification.requestPermission(); if (perm !== 'granted') { render(); return; }
+      diag('enable-click'); var perm = await Notification.requestPermission(); diag('enable-perm-' + perm); if (perm !== 'granted') { alert('macOS answered "' + perm + '" to the notification request, so the badge cannot turn on. Check System Settings > Notifications > C.J.'); render(); return; }
       var reg = await navigator.serviceWorker.ready;
       var sub = await reg.pushManager.getSubscription() || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: u8(VAPID) });
       await rpc('cj_push_subscribe', { p_sub: sub.toJSON() }); pushState = 'subscribed';
@@ -230,7 +230,7 @@
   async function resubscribe() {
     try {
       if (!('PushManager' in window)) { pushState = 'no-push'; return diag('boot-v6-no-push'); }
-      diag('boot-v6');
+      diag('boot-v7');
       var reg = await Promise.race([navigator.serviceWorker.ready, new Promise(function (_, no) { setTimeout(function () { no(new Error('service worker not ready after 8s')); }, 8000); })]);
       try { pushState = await reg.pushManager.permissionState({ userVisibleOnly: true }); } catch (e) {}
       var sub = await reg.pushManager.getSubscription();
