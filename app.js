@@ -167,7 +167,7 @@
       '<span class="pill' + (w.length ? ' warn' : '') + '">' + w.length + ' waiting</span></div>' + installHint + pushBanner +
       (w.length ? w.map(card).join('') : '<div class="empty"><div class="big">All caught up</div>Nothing waiting for you.</div>') +
       (rec.length ? '<div class="lbl" style="margin-top:22px">Last 3 days</div><div class="recent">' + rec.map(recentRow).join('') + '</div>' : '') +
-      ((data && data.skipped && data.skipped.length) ? '<div class="lbl" style="margin-top:22px">Skipped by C.J. (not customers)</div><div class="recent">' + data.skipped.map(skippedRow).join('') + '</div>' : '') +
+      ((data && data.skipped && data.skipped.length) ? '<div class="lbl" style="margin-top:22px">Not drafted by C.J. (no reply needed, or not a customer)</div><div class="recent">' + data.skipped.map(skippedRow).join('') + '</div>' : '') +
       '<p class="center small muted" style="margin-top:26px"><button id="so" style="font-size:13px;padding:6px 12px">Sign out</button></p>';
     var np = document.getElementById('np'); if (np) np.onclick = enablePush;
     loadPhotos();
@@ -230,7 +230,7 @@
   async function resubscribe() {
     try {
       if (!('PushManager' in window)) { pushState = 'no-push'; return diag('boot-v6-no-push'); }
-      diag('boot-v7');
+      diag('boot-v8');
       var reg = await Promise.race([navigator.serviceWorker.ready, new Promise(function (_, no) { setTimeout(function () { no(new Error('service worker not ready after 8s')); }, 8000); })]);
       try { pushState = await reg.pushManager.permissionState({ userVisibleOnly: true }); } catch (e) {}
       var sub = await reg.pushManager.getSubscription();
