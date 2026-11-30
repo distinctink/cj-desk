@@ -250,7 +250,7 @@
     var rules = (mail && mail.rules) || [];
     if (rules.length) html += '<details class="grp" style="margin-top:22px"><summary><span>Always disregarded (all mailboxes)</span><span class="pill">' + rules.length + '</span></summary>' +
       rules.map(function (r) { return '<div class="card" style="padding:10px 14px"><div class="row" style="justify-content:space-between"><span class="small">' +
-        (r.kind === 'domain' ? 'Anyone at ' : '') + esc(r.value) + (r.example_subject ? ' · e.g. ' + esc(r.example_subject) : '') + ' · caught ' + r.hits + '</span>' +
+        (r.kind === 'contains' ? esc(r.example_subject || ('Mail containing \u201c' + r.value + '\u201d')) : (r.kind === 'domain' ? 'Anyone at ' : '') + esc(r.value) + (r.example_subject ? ' · e.g. ' + esc(r.example_subject) : '')) + ' · caught ' + r.hits + '</span>' +
         '<button data-unmute="' + r.id + '" style="font-size:12px;padding:4px 10px">Stop</button></div></div>'; }).join('') + '</details>';
     return html;
   }
